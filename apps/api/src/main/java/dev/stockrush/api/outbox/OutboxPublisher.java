@@ -18,13 +18,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Relays unpublished outbox rows to RabbitMQ. Rows are claimed with {@code FOR UPDATE SKIP LOCKED}, so several
  * instances can run at once and never publish the same row in parallel. Delivery is at-least-once: if the process
- * dies after the broker confirms but before the commit, the row is published again, so consumers must be
- * idempotent.
+ * dies after the broker confirms but before the commit, or a later row of the same batch fails, the row is published
+ * again, so consumers must be idempotent.
  */
 @Component
 public class OutboxPublisher {
@@ -34,6 +35,12 @@ public class OutboxPublisher {
 	public static final String CORRELATION_ID_HEADER = "x-correlation-id";
 
 	public static final String ORDER_CREATED = "order.created";
+
+	/**
+	 * After this long a poll starts no new batch. The scheduler thread is shared with the other jobs (order expiry,
+	 * SSE heartbeat), which steady traffic or a slow broker must not starve.
+	 */
+	private static final Duration DRAIN_BUDGET = Duration.ofSeconds(2);
 
 	private record Row(long id, String type, String correlationId, String payload) {
 	}
@@ -46,22 +53,37 @@ public class OutboxPublisher {
 
 	private final Duration confirmTimeout;
 
+	private final TransactionTemplate transaction;
+
 	OutboxPublisher(JdbcClient jdbc, RabbitTemplate rabbit, @Value("${app.outbox.batch-size}") int batchSize,
-			@Value("${app.outbox.confirm-timeout}") Duration confirmTimeout) {
+			@Value("${app.outbox.confirm-timeout}") Duration confirmTimeout, PlatformTransactionManager transactions) {
 		this.jdbc = jdbc;
 		this.rabbit = rabbit;
 		this.batchSize = batchSize;
 		this.confirmTimeout = confirmTimeout;
+		this.transaction = new TransactionTemplate(transactions);
 	}
 
+	/** Drains the backlog batch by batch, so the poll interval bounds latency and not throughput. */
 	@Scheduled(fixedDelayString = "${app.outbox.poll-interval}")
 	void poll() {
-		publishPending();
+		var deadline = System.nanoTime() + DRAIN_BUDGET.toNanos();
+		int sent;
+		do {
+			sent = publishPending();
+		}
+		while (sent == batchSize && System.nanoTime() < deadline);
 	}
 
-	/** Publishes one batch and returns how many rows were sent. */
-	@Transactional
+	/**
+	 * Publishes one batch in its own transaction and returns how many rows were sent. The transaction is opened here
+	 * and not with {@code @Transactional}, which {@link #poll()} would bypass by calling from inside the class.
+	 */
 	public int publishPending() {
+		return transaction.execute(status -> publishBatch());
+	}
+
+	private int publishBatch() {
 		List<Row> rows = jdbc.sql("""
 				select id, type, correlation_id, payload::text as payload from outbox
 				where published_at is null
