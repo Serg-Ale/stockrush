@@ -72,11 +72,11 @@ sequenceDiagram
     A-->>C: 201 order PENDING
     C->>A: GET /orders/stream (SSE, already open)
 
-    loop every 0.5 s
-        A->>DB: select unpublished outbox rows for update skip locked
+    loop every 0.5 s, batch after batch while they come full (up to 2 s)
+        A->>DB: one transaction: select unpublished rows for update skip locked
+        A->>MQ: order.created (publisher confirm)
+        A->>DB: mark outbox rows published
     end
-    A->>MQ: order.created (publisher confirm)
-    A->>DB: mark outbox row published
 
     MQ->>P: order.created
     P->>P: decide from paymentToken

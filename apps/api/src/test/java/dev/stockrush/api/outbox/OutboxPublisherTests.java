@@ -1,6 +1,8 @@
 package dev.stockrush.api.outbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 
 import dev.stockrush.api.TestcontainersConfiguration;
 import java.net.URI;
@@ -15,12 +17,15 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.core.RabbitOperations;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 @Import(TestcontainersConfiguration.class)
@@ -37,7 +42,7 @@ class OutboxPublisherTests {
 	@Autowired
 	JdbcTemplate jdbc;
 
-	@Autowired
+	@MockitoSpyBean
 	RabbitTemplate rabbit;
 
 	@Autowired
@@ -53,9 +58,7 @@ class OutboxPublisherTests {
 		var created = post("/orders", token, UUID.randomUUID().toString(), Map.of("productId", productId, "quantity", 2));
 		var orderId = json.readTree(created.body()).path("id").asLong();
 
-		while (publisher.publishPending() > 0) {
-			// drain everything left by other tests so the batch holding this order is surely sent
-		}
+		drainPending(); // other tests leave rows behind, so the batch holding this order may not be the first
 
 		var payloads = drainQueue();
 		assertThat(payloads).anySatisfy(p -> {
@@ -69,12 +72,8 @@ class OutboxPublisherTests {
 
 	@Test
 	void concurrentPublishersDoNotDuplicateEvents() throws Exception {
-		var base = jdbc.queryForObject("select coalesce(max(aggregate_id), 0) + 1000000 from outbox", Long.class);
 		var total = 120;
-		for (var i = 0; i < total; i++) {
-			jdbc.update("insert into outbox (aggregate_id, type, payload) values (?, 'order.created', "
-					+ "jsonb_build_object('orderId', ?::bigint))", base + i, base + i);
-		}
+		var base = insertPending(total);
 
 		var start = new CountDownLatch(1);
 		try (var pool = Executors.newFixedThreadPool(2)) {
@@ -90,6 +89,51 @@ class OutboxPublisherTests {
 		assertThat(mine).hasSize(total).doesNotHaveDuplicates();
 		assertThat(jdbc.queryForObject("select count(*) from outbox where aggregate_id >= ? and published_at is null",
 				Integer.class, base)).isZero();
+	}
+
+	/** The row locks of {@code for update skip locked} only last as long as the transaction around the batch. */
+	@Test
+	void theScheduledPollPublishesInsideATransaction() throws Exception {
+		drainPending();
+		insertPending(1);
+		var inTransaction = new ArrayList<Boolean>();
+		doAnswer(invocation -> {
+			inTransaction.add(TransactionSynchronizationManager.isActualTransactionActive());
+			return invocation.callRealMethod();
+		}).when(rabbit).invoke(any(RabbitOperations.OperationsCallback.class));
+
+		publisher.poll();
+
+		assertThat(inTransaction).containsExactly(true);
+		drainQueue();
+	}
+
+	/** One batch per poll interval would cap the whole system at batch-size / interval orders per second. */
+	@Test
+	void onePollDrainsABacklogLargerThanABatch() throws Exception {
+		drainPending();
+		var base = insertPending(120);
+
+		publisher.poll();
+
+		assertThat(jdbc.queryForObject("select count(*) from outbox where aggregate_id >= ? and published_at is null",
+				Integer.class, base)).isZero();
+		drainQueue();
+	}
+
+	private long insertPending(int total) {
+		var base = jdbc.queryForObject("select coalesce(max(aggregate_id), 0) + 1000000 from outbox", Long.class);
+		for (var i = 0; i < total; i++) {
+			jdbc.update("insert into outbox (aggregate_id, type, payload) values (?, 'order.created', "
+					+ "jsonb_build_object('orderId', ?::bigint))", base + i, base + i);
+		}
+		return base;
+	}
+
+	private void drainPending() {
+		while (publisher.publishPending() > 0) {
+			// leftovers of other tests
+		}
 	}
 
 	private int publishAll(CountDownLatch start) throws InterruptedException {

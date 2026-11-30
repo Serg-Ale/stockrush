@@ -32,7 +32,12 @@ that was never reserved.
 
 ## Consequences
 
-- Delivery latency is the poll interval (default 0.5 s).
+- Delivery latency is the poll interval (default 0.5 s). A poll keeps taking
+  batches while they come full, for up to 2 s, so the interval does not cap
+  throughput (see [load test](../load-test.md)).
 - Published rows are kept; cleaning them up is not in v1.
 - The poller holds a row lock while it talks to the broker, so a slow broker
-  slows the publisher, never the order API.
+  slows the publisher, never the order API. It does delay the other scheduled
+  jobs, which share its thread: by the 2 s budget plus the batch in flight.
+- A batch is one transaction: if one row fails, the rows already confirmed in
+  that batch are published again on the next poll.
