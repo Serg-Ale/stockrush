@@ -23,7 +23,7 @@ Itens que **precisam acontecer**, mas ficaram fora da v1 por decisão consciente
 
 - **Migração para ECS/Fargate** (ou Kubernetes), com banco e broker gerenciados, e infraestrutura inteira como código. A v1 sobe simples (EC2 + Compose); a V2 conta a história de evolução.
 - **Tracing distribuído com OpenTelemetry** atravessando a fila (Tempo ou Jaeger), aproveitando o starter do Boot 4 (a verificar).
-- **Teste de carga com k6**, com resultados publicados no README.
+- **Teste de carga com k6.** A v1 já tem um teste de carga com script Node (`scripts/load-orders.mjs`), com resultados em [load-test.md](load-test.md) e no README. Fica no backlog só a versão em k6, com rampa de carga e limiares (thresholds) na CI.
 - **Testes de contrato** entre os serviços (Pact ou Spring Cloud Contract).
 - **Diagramas gerados do código**: ER do banco com SchemaSpy (a partir do Postgres migrado pelo Flyway), diagrama de módulos da `api` com o `Documenter` do Spring Modulith (C4 componente em PlantUML, exige render) e AsyncAPI dos eventos (o binding AMQP não descreve DLX/DLQ). Na v1 o SQL do Flyway documenta o esquema e o diagrama de container cobre a estrutura; o único documento gerado é o OpenAPI do springdoc (#23).
 - **Virtual threads**: avaliar com medição própria (os números que circulam em blogs não têm benchmark).
