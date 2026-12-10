@@ -10,7 +10,7 @@
 ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4-6DB33F)
 ![Angular 22](https://img.shields.io/badge/Angular-22-DD0031)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-in%20development-orange)
+![Status](https://img.shields.io/badge/status-feature--complete%2C%20deploy%20pending-yellow)
 
 **An order and payment platform with limited stock, built to answer one question: what happens when many customers fight for the last units?**
 
@@ -21,9 +21,10 @@ The answer, proved by tests: stock is never oversold, payments are asynchronous,
 | **200 buyers, 50 units** | exactly 50 orders created, 150 rejected, stock ends at 0 ([ADR 0005](docs/adr/0005-atomic-conditional-stock-decrement.md)) |
 | **Two services** | `api` and `payment-service`, one database each, talking only through RabbitMQ ([ADR 0004](docs/adr/0004-two-services-with-one-database-each.md)) |
 | **No lost events** | transactional outbox, at-least-once delivery, idempotent consumers ([ADR 0002](docs/adr/0002-hand-written-transactional-outbox.md)) |
+| **Measured throughput** | 2000 orders from 50 buyers settle end to end at 286 per second, 3.9x the 73 per second before fixing the outbox; `POST /orders` p95 157 ms, one developer machine ([load test](docs/load-test.md)) |
 | **Closed state machine** | `PENDING` leaves only to `CONFIRMED` or `CANCELLED`, and cancelling returns the stock exactly once ([ADR 0001](docs/adr/0001-payment-retry-and-dlq-policy.md)); an expiry job cancels orders that never get a result |
 
-**Status: in development, not deployed yet.** Backend, web app, observability, the compose stack and the end-to-end test are done; the AWS Terraform is written and validated but not yet applied, and continuous deployment is still to come. Work is tracked as GitHub issues: the spec is #1 and the tickets are #2 to #37.
+**Status: feature-complete, not deployed yet.** Backend, web app, observability, the compose stack and the end-to-end test are done; the AWS Terraform is written and validated but not yet applied, and continuous deployment is still to come. Work is tracked as GitHub issues: the spec is #1 and the tickets are #2 to #37.
 
 ## See it work
 
@@ -231,6 +232,7 @@ cd apps/web && npm run generate:api
 - **Retries, dead-letter queue and a closed state machine.** Backoff of 1, 2 and 4 s over wait queues; when attempts run out the order is cancelled and its stock returned once. An expiry job cancels `PENDING` orders older than 2 minutes (`EXPIRED`) as a safety net. A late result that contradicts a final order is discarded and counted.
 - **Real-time status over SSE**, own-orders-only reads, JWT auth with `CLIENTE` and `ADMIN` roles, rate limiting, and correlation ids across the queue.
 - **Chaos control** (`/chaos`, admin only): failure rate and `tok_slow` latency change at runtime, from the demo panel.
+- **A measured load test.** 2000 orders from 50 concurrent buyers: 73 to 286 orders settled per second after the outbox fix, with the method, the cost (p95 up 51 ms) and the limits of the measurement in [docs/load-test.md](docs/load-test.md).
 - **Business metrics** in Prometheus and a Grafana dashboard: pending, confirmed and cancelled orders and dead-letter queue depth.
 
 ## Repository layout
