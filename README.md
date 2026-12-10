@@ -34,6 +34,16 @@ The answer, proved by tests: stock is never oversold, payments are asynchronous,
 
 ![Grafana dashboard with pending, confirmed and cancelled orders and dead-letter queue depth](docs/media/grafana-dashboard.png)
 
+## Quick start
+
+```bash
+docker compose up --build
+```
+
+One command brings up PostgreSQL (one database per service), RabbitMQ, `payment-service`, `api`, the web app, Prometheus and Grafana, each starting only after what it depends on is healthy. Open http://localhost:8000 and sign in as `admin@stockrush.demo` with the demo password `demo-admin-123`; the admin menu has the demo panel, which fires a race and tunes the chaos control. The `web` container is the only entry point. Other ports: Grafana on 3000 (anonymous viewer), Prometheus on 9090, RabbitMQ management on 15672.
+
+`JWT_SECRET` and `DEMO_ADMIN_PASSWORD` have local-only defaults in `compose.yaml`; override them with a `.env` file or the environment, and never reuse the defaults anywhere public.
+
 ## Architecture
 
 Customers talk only to `api` (through the `web` container). Orders and stock share one database so reserving stock and creating the order is a single transaction; payment lives behind the broker. Order lifecycle and data model are in [docs/architecture.md](docs/architecture.md). The order states and the RabbitMQ retry/dead-letter topology are in [ADR 0001](docs/adr/0001-payment-retry-and-dlq-policy.md).
@@ -153,16 +163,6 @@ sequenceDiagram
 | Delivery | Docker Compose, GitHub Actions, Terraform on AWS (EC2, S3, CloudFront, ACM) |
 
 Decisions behind these choices are in [docs/adr](docs/adr): [own JWT](docs/adr/0007-own-jwt-instead-of-an-identity-provider.md), [module boundaries and Spring Modulith](docs/adr/0008-module-boundaries-by-package-spring-modulith-deferred.md), and the ones linked above.
-
-## Quick start
-
-```bash
-docker compose up --build
-```
-
-One command brings up PostgreSQL (one database per service), RabbitMQ, `payment-service`, `api`, the web app, Prometheus and Grafana, each starting only after what it depends on is healthy. Open http://localhost:8000 and sign in as `admin@stockrush.demo` with the demo password `demo-admin-123`; the admin menu has the demo panel, which fires a race and tunes the chaos control. The `web` container is the only entry point. Other ports: Grafana on 3000 (anonymous viewer), Prometheus on 9090, RabbitMQ management on 15672.
-
-`JWT_SECRET` and `DEMO_ADMIN_PASSWORD` have local-only defaults in `compose.yaml`; override them with a `.env` file or the environment, and never reuse the defaults anywhere public.
 
 ## Running the tests
 

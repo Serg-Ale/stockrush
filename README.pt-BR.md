@@ -34,6 +34,16 @@ A resposta, provada por testes: o estoque nunca é vendido além do que existe, 
 
 ![Dashboard do Grafana com pedidos pendentes, confirmados e cancelados e a profundidade da fila de mensagens mortas](docs/media/grafana-dashboard.png)
 
+## Como rodar
+
+```bash
+docker compose up --build
+```
+
+Um comando sobe PostgreSQL (um banco por serviço), RabbitMQ, `payment-service`, `api`, o app web, Prometheus e Grafana, cada um só começando depois que o que ele usa estiver saudável. Abra http://localhost:8000 e entre como `admin@stockrush.demo` com a senha de demonstração `demo-admin-123`; o menu do admin tem o painel de demonstração, que dispara uma disputa e ajusta o controle de caos. O contêiner `web` é a única porta de entrada. Outras portas: Grafana em 3000 (visitante anônimo), Prometheus em 9090, console do RabbitMQ em 15672.
+
+`JWT_SECRET` e `DEMO_ADMIN_PASSWORD` têm valores padrão só para uso local no `compose.yaml`; sobrescreva com um arquivo `.env` ou com o ambiente, e nunca reutilize os padrões em nada público.
+
 ## Arquitetura
 
 O cliente fala só com a `api` (pelo contêiner `web`). Pedidos e estoque ficam no mesmo banco para que reservar o estoque e criar o pedido seja uma transação só; o pagamento fica atrás do broker. O ciclo de vida do pedido e o modelo de dados estão em [docs/architecture.md](docs/architecture.md). Os estados do pedido e a topologia de retentativa e DLQ do RabbitMQ estão no [ADR 0001](docs/adr/0001-payment-retry-and-dlq-policy.md).
@@ -153,16 +163,6 @@ sequenceDiagram
 | Entrega | Docker Compose, GitHub Actions, Terraform na AWS (EC2, S3, CloudFront, ACM) |
 
 As decisões por trás das escolhas estão em [docs/adr](docs/adr): [JWT próprio](docs/adr/0007-own-jwt-instead-of-an-identity-provider.md), [fronteiras de módulo e Spring Modulith](docs/adr/0008-module-boundaries-by-package-spring-modulith-deferred.md) e os ADRs citados acima.
-
-## Como rodar
-
-```bash
-docker compose up --build
-```
-
-Um comando sobe PostgreSQL (um banco por serviço), RabbitMQ, `payment-service`, `api`, o app web, Prometheus e Grafana, cada um só começando depois que o que ele usa estiver saudável. Abra http://localhost:8000 e entre como `admin@stockrush.demo` com a senha de demonstração `demo-admin-123`; o menu do admin tem o painel de demonstração, que dispara uma disputa e ajusta o controle de caos. O contêiner `web` é a única porta de entrada. Outras portas: Grafana em 3000 (visitante anônimo), Prometheus em 9090, console do RabbitMQ em 15672.
-
-`JWT_SECRET` e `DEMO_ADMIN_PASSWORD` têm valores padrão só para uso local no `compose.yaml`; sobrescreva com um arquivo `.env` ou com o ambiente, e nunca reutilize os padrões em nada público.
 
 ## Rodando os testes
 
