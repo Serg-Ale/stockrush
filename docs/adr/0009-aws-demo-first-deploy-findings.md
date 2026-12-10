@@ -55,6 +55,8 @@ and three `CreateDistributionWithTags` calls have been refused so far). Without 
 instance from outside, so there is still no public URL. Item 4 is solved by making the repository public.
 Costs so far are cents of credit. `terraform destroy` removes it all.
 
+Reviewed 2026-12-10: the repository records nothing newer than the above. Whether the CloudFront verification case was answered is not written down here, so the status line still stands until a new apply is tried.
+
 ## Consequences
 
 - `terraform validate` and `plan` are not evidence that an apply works; the acceptance criteria of #33 (apply from

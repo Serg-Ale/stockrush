@@ -10,7 +10,7 @@
 ![Spring Boot 4](https://img.shields.io/badge/Spring%20Boot-4-6DB33F)
 ![Angular 22](https://img.shields.io/badge/Angular-22-DD0031)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-in%20development-orange)
+![Status](https://img.shields.io/badge/status-feature--complete%2C%20deploy%20pending-yellow)
 
 **Uma plataforma de pedidos e pagamentos com estoque limitado, feita para responder a uma pergunta: o que acontece quando muitos clientes disputam as últimas unidades?**
 
@@ -21,9 +21,10 @@ A resposta, provada por testes: o estoque nunca é vendido além do que existe, 
 | **200 compradores, 50 unidades** | exatamente 50 pedidos criados, 150 rejeitados, estoque termina em 0 ([ADR 0005](docs/adr/0005-atomic-conditional-stock-decrement.md)) |
 | **Dois serviços** | `api` e `payment-service`, um banco para cada, conversando só pelo RabbitMQ ([ADR 0004](docs/adr/0004-two-services-with-one-database-each.md)) |
 | **Nenhum evento perdido** | outbox transacional, entrega at-least-once, consumidores idempotentes ([ADR 0002](docs/adr/0002-hand-written-transactional-outbox.md)) |
+| **Vazão medida** | 2000 pedidos de 50 compradores são concluídos de ponta a ponta a 286 por segundo, 3,9x os 73 por segundo de antes de corrigir o outbox; `POST /orders` p95 de 157 ms, numa máquina de desenvolvimento ([teste de carga](docs/load-test.md)) |
 | **Máquina de estados fechada** | `PENDING` só sai para `CONFIRMED` ou `CANCELLED`, e cancelar devolve o estoque exatamente uma vez ([ADR 0001](docs/adr/0001-payment-retry-and-dlq-policy.md)); um job de expiração cancela pedidos que nunca recebem resultado |
 
-**Status: em desenvolvimento, ainda sem deploy.** Backend, app web, observabilidade, o stack do compose e o teste ponta a ponta estão prontos; o Terraform da AWS está escrito e validado mas ainda não foi aplicado, e a entrega contínua ainda falta. O trabalho é acompanhado em issues do GitHub: a spec é a #1 e os tickets vão da #2 à #37. Os ADRs, o glossário e o código estão em inglês; as explicações abaixo estão em português.
+**Status: funcionalidades completas, ainda sem deploy.** Backend, app web, observabilidade, o stack do compose e o teste ponta a ponta estão prontos; o Terraform da AWS está escrito e validado mas ainda não foi aplicado, e a entrega contínua ainda falta. O trabalho é acompanhado em issues do GitHub: a spec é a #1 e os tickets vão da #2 à #37. Os ADRs, o glossário e o código estão em inglês; as explicações abaixo estão em português.
 
 ## Veja funcionando
 
@@ -32,6 +33,16 @@ A resposta, provada por testes: o estoque nunca é vendido além do que existe, 
 *O painel de demonstração do admin disparando uma disputa no navegador.* O dashboard do Grafana alimentado pela mesma execução:
 
 ![Dashboard do Grafana com pedidos pendentes, confirmados e cancelados e a profundidade da fila de mensagens mortas](docs/media/grafana-dashboard.png)
+
+## Como rodar
+
+```bash
+docker compose up --build
+```
+
+Um comando sobe PostgreSQL (um banco por serviço), RabbitMQ, `payment-service`, `api`, o app web, Prometheus e Grafana, cada um só começando depois que o que ele usa estiver saudável. Abra http://localhost:8000 e entre como `admin@stockrush.demo` com a senha de demonstração `demo-admin-123`; o menu do admin tem o painel de demonstração, que dispara uma disputa e ajusta o controle de caos. O contêiner `web` é a única porta de entrada. Outras portas: Grafana em 3000 (visitante anônimo), Prometheus em 9090, console do RabbitMQ em 15672.
+
+`JWT_SECRET` e `DEMO_ADMIN_PASSWORD` têm valores padrão só para uso local no `compose.yaml`; sobrescreva com um arquivo `.env` ou com o ambiente, e nunca reutilize os padrões em nada público.
 
 ## Arquitetura
 
@@ -153,16 +164,6 @@ sequenceDiagram
 
 As decisões por trás das escolhas estão em [docs/adr](docs/adr): [JWT próprio](docs/adr/0007-own-jwt-instead-of-an-identity-provider.md), [fronteiras de módulo e Spring Modulith](docs/adr/0008-module-boundaries-by-package-spring-modulith-deferred.md) e os ADRs citados acima.
 
-## Como rodar
-
-```bash
-docker compose up --build
-```
-
-Um comando sobe PostgreSQL (um banco por serviço), RabbitMQ, `payment-service`, `api`, o app web, Prometheus e Grafana, cada um só começando depois que o que ele usa estiver saudável. Abra http://localhost:8000 e entre como `admin@stockrush.demo` com a senha de demonstração `demo-admin-123`; o menu do admin tem o painel de demonstração, que dispara uma disputa e ajusta o controle de caos. O contêiner `web` é a única porta de entrada. Outras portas: Grafana em 3000 (visitante anônimo), Prometheus em 9090, console do RabbitMQ em 15672.
-
-`JWT_SECRET` e `DEMO_ADMIN_PASSWORD` têm valores padrão só para uso local no `compose.yaml`; sobrescreva com um arquivo `.env` ou com o ambiente, e nunca reutilize os padrões em nada público.
-
 ## Rodando os testes
 
 Você precisa de **JDK 25** e **Docker** (PostgreSQL e RabbitMQ rodam no Testcontainers). Na raiz do repositório:
@@ -231,6 +232,7 @@ cd apps/web && npm run generate:api
 - **Retentativas, fila de mensagens mortas e máquina de estados fechada.** Backoff de 1, 2 e 4 s em filas de espera; quando as tentativas acabam, o pedido é cancelado e o estoque devolvido uma vez. Um job de expiração cancela pedidos `PENDING` com mais de 2 minutos (`EXPIRED`) como rede de segurança. Um resultado tardio que contradiz um pedido final é descartado e contado.
 - **Status em tempo real por SSE**, leitura só dos próprios pedidos, autenticação JWT com os papéis `CLIENTE` e `ADMIN`, limite de taxa e correlation id atravessando a fila.
 - **Controle de caos** (`/chaos`, só ADMIN): taxa de falha e latência do `tok_slow` mudam em tempo de execução, pelo painel de demonstração.
+- **Um teste de carga medido.** 2000 pedidos de 50 compradores simultâneos: de 73 para 286 pedidos concluídos por segundo depois da correção do outbox, com o método, o custo (p95 +51 ms) e os limites da medição em [docs/load-test.md](docs/load-test.md) (em inglês).
 - **Métricas de negócio** no Prometheus e um dashboard do Grafana: pedidos pendentes, confirmados e cancelados e profundidade da fila de mensagens mortas.
 
 ## Estrutura do repositório
